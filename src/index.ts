@@ -398,6 +398,10 @@ initializeGroupId().then(async () => {
                 await Alliance_Enter_Admin(ctx, page);
                 await ctx.answer();
             },
+            "alliance_shop_item_templates": async (ctx: any) => {
+                await ctx.answer();
+                await ctx.send('Откройте настройки текстовой командой: ⚙ !товары настроить');
+            },
 
             "alliance_config_menu_bg": async (ctx: any) => {
                 await ctx.send('!основу настроить');
@@ -578,3 +582,5 @@ initializeGroupId().then(async () => {
 
     await Monitoring();
 })
+
+

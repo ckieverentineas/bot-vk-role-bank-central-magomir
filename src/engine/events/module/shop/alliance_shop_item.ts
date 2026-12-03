@@ -111,6 +111,258 @@ async function AllianceShopItem_Last(context: any, data: any, category: any) {
 
 async function AllianceShopItem_Create(context: any, data: any, category: any) {
     const res = { cursor: data.cursor };
+    const categoryRecord = await prisma.allianceShopCategory.findFirst({ where: { id: category.id } });
+    if (!categoryRecord) {
+        await context.send("❌ Не удалось получить категорию товара.");
+        return res;
+    }
+
+    const shop = await prisma.allianceShop.findFirst({
+        where: { id: categoryRecord.id_alliance_shop }
+    });
+    if (!shop) {
+        await context.send("❌ Не удалось получить магазин категории.");
+        return res;
+    }
+
+    const templates = await prisma.allianceShopItemTemplate.findMany({
+        where: { allianceId: shop.id_alliance },
+        include: { coin: true },
+        orderBy: [{ name: "asc" }, { id: "asc" }]
+    });
+
+    if (templates.length === 0) {
+        return await AllianceShopItem_Create_Manual(context, data, category);
+    }
+
+    let templateCursor = 0;
+    let selectedTemplateId: number | null = null;
+    let useManualCreation = false;
+
+    while (selectedTemplateId === null && !useManualCreation) {
+        const pageTemplates = templates.slice(templateCursor, templateCursor + 5);
+        const templateKeyboard = new KeyboardBuilder();
+
+        for (const templateOption of pageTemplates) {
+            templateKeyboard.textButton({
+                label: `📋 ID ${templateOption.id}`,
+                color: "secondary"
+            }).row();
+        }
+
+        if (templateCursor > 0) {
+            templateKeyboard.textButton({ label: "← Назад", color: "secondary" });
+        }
+        if (templateCursor + 5 < templates.length) {
+            templateKeyboard.textButton({ label: "Далее →", color: "secondary" });
+        }
+        if (templateCursor > 0 || templateCursor + 5 < templates.length) {
+            templateKeyboard.row();
+        }
+        templateKeyboard.textButton({ label: "✍️ Создать вручную", color: "positive" }).row();
+        templateKeyboard.textButton({ label: "🔙 Отмена", color: "negative" }).oneTime();
+
+        const pageDescription = pageTemplates
+            .map((templateOption) => `📋 ${templateOption.id} — ${templateOption.name}`)
+            .join("\n");
+
+        const choice = await context.question(
+            `🧩 Для этой ролевой настроены шаблоны товаров.\n` +
+            `${pageDescription}\n\nВыберите шаблон или создайте товар вручную:`,
+            { keyboard: templateKeyboard.oneTime(), answerTimeLimit, disableAutoBack: true }
+        );
+
+        if (choice.isTimeout) {
+            await context.send("⏰ Время выбора шаблона истекло.");
+            return res;
+        }
+
+        const choiceText = String(choice.text ?? "").trim();
+        if (choiceText === "← Назад") {
+            templateCursor = Math.max(0, templateCursor - 5);
+            continue;
+        }
+        if (choiceText === "Далее →") {
+            templateCursor = Math.min(Math.max(0, templates.length - 1), templateCursor + 5);
+            continue;
+        }
+        if (choiceText === "✍️ Создать вручную") {
+            useManualCreation = true;
+            break;
+        }
+        if (choiceText === "🔙 Отмена" || /^(назад|отмена)$/i.test(choiceText)) {
+            await context.send("Создание товара отменено.");
+            return res;
+        }
+
+        const templateMatch = choiceText.match(/^📋\s*ID\s*(\d+)$/i);
+        if (templateMatch) {
+            const parsedTemplateId = Number(templateMatch[1]);
+            if (!Number.isInteger(parsedTemplateId) || !templates.some((entry) => entry.id === parsedTemplateId)) {
+                await context.send("❌ Шаблон не найден. Выберите его из списка.");
+                continue;
+            }
+            selectedTemplateId = parsedTemplateId;
+            break;
+        }
+
+        await context.send("❌ Выберите шаблон кнопкой, создайте товар вручную или отмените операцию.");
+    }
+
+    if (useManualCreation) {
+        return await AllianceShopItem_Create_Manual(context, data, category);
+    }
+
+    const templateId = Number(selectedTemplateId);
+    const template = await prisma.allianceShopItemTemplate.findFirst({
+        where: { id: templateId, allianceId: shop.id_alliance },
+        include: { coin: true }
+    });
+
+    if (!template || template.coin?.id_alliance !== shop.id_alliance) {
+        await context.send("❌ Шаблон или его валюта не найдены в этой ролевой.");
+        return res;
+    }
+
+    const itemNameAnswer = await context.question(
+        `📋 Шаблон: «${template.name}»\nВведите название создаваемого товара:`,
+        timer_text
+    );
+    if (itemNameAnswer.isTimeout) {
+        await context.send("⏰ Время ввода названия товара истекло.");
+        return res;
+    }
+
+    const itemName = String(itemNameAnswer.text ?? "").trim();
+    if (!itemName || itemName.length > 200) {
+        await context.send("❌ Название товара должно содержать от 1 до 200 символов.");
+        return res;
+    }
+
+    const descriptionAnswer = await context.question("📝 Введите описание товара:", timer_text);
+    if (descriptionAnswer.isTimeout) return res;
+    const description = String(descriptionAnswer.text ?? "").trim();
+
+    let image: string | null = null;
+    if (template.askImage) {
+        const imageAnswer = await context.question(
+            `🖼 Вставьте ссылку на изображение товара или напишите «нет»:`,
+            timer_text
+        );
+        if (imageAnswer.isTimeout) return res;
+        const rawImage = String(imageAnswer.text ?? "").trim();
+        if (rawImage && rawImage.toLowerCase() !== "нет") {
+            image = Get_Url_Picture(rawImage) ?? null;
+            if (!image) {
+                await context.send("❌ Не удалось распознать изображение. Товар не создан.");
+                return res;
+            }
+        }
+    }
+
+    const newPrice = await Input_Number(context, `Введите цену для товара «${itemName}»`, true);
+    if (newPrice === false) return res;
+
+    // Лимит берётся из шаблона, повторно спрашивать его при создании товара не нужно.
+    const limit = template.limitEnabled ? template.limit : 0;
+    const limit_tr = Boolean(template.limitEnabled);
+
+    let bundleItems: number[] = [];
+    if (template.isBundle) {
+        const selectedBundleItems = await Collect_Template_Bundle_Items(context, Number(shop.id_alliance));
+        if (!selectedBundleItems) return res;
+        bundleItems = selectedBundleItems;
+    }
+
+    const createdItem = await prisma.allianceShopItem.create({
+        data: {
+            name: itemName,
+            description,
+            image,
+            price: Number(newPrice),
+            id_shop: category.id,
+            id_coin: template.coinId,
+            limit,
+            limit_tr,
+            inventory_tr: template.inventoryEnabled,
+            expirationDays: template.expirationDays,
+            isBundle: template.isBundle,
+            bundleItems: template.isBundle ? JSON.stringify(bundleItems) : null
+        }
+    });
+
+    await Send_Message_Smart(
+        context,
+        `"Конфигурация товаров магазина" --> добавлен товар по шаблону «${template.name}»: ${createdItem.id}-${createdItem.name}`,
+        "admin_solo"
+    );
+    await context.send(
+        `✅ Товар «${createdItem.name}» создан по шаблону «${template.name}».\n` +
+        `${template.coin.smile} Цена: ${Number(newPrice)} ${template.coin.name}\n` +
+        `📦 Лимит: ${limit_tr ? limit : "без лимита"}\n` +
+        `🎒 В инвентарь: ${template.inventoryEnabled ? "да" : "нет"}\n` +
+        `⌛ Срок годности: ${Format_Expiration_Days(template.expirationDays)}\n` +
+        `🧩 Набор: ${template.isBundle ? "да" : "нет"}`
+    );
+
+    return res;
+}
+
+async function Collect_Template_Bundle_Items(context: any, allianceId: number): Promise<number[] | null> {
+    const allianceCategories = await prisma.allianceShopCategory.findMany({
+        where: { Alliance_Shop: { id_alliance: allianceId } },
+        select: { id: true }
+    });
+    const categoryIds = allianceCategories.map((entry: any) => entry.id);
+    if (categoryIds.length === 0) {
+        await context.send("❌ В ролевой нет категорий магазина для состава набора.");
+        return null;
+    }
+
+    const allItems = await prisma.allianceShopItem.findMany({
+        where: { id_shop: { in: categoryIds }, hidden: false },
+        select: { id: true, name: true, id_shop: true }
+    });
+    if (allItems.length === 0) {
+        await context.send("❌ В ролевой пока нет товаров, из которых можно собрать набор.");
+        return null;
+    }
+
+    const bundleInput = await context.question(
+        "🧩 Введите ID товаров для набора через пробел или запятую.\nПример: 371 372 373",
+        timer_text
+    );
+    if (bundleInput.isTimeout) return null;
+
+    const rawIds = String(bundleInput.text ?? "").trim().split(/[\s,;]+/).filter(Boolean);
+    const bundleItems = rawIds.map((value: string) => Number(value));
+    if (!bundleItems.length || bundleItems.some((id: number) => !Number.isSafeInteger(id) || id <= 0)) {
+        await context.send("❌ Укажите корректные положительные ID товаров. Набор не создан.");
+        return null;
+    }
+    if (new Set(bundleItems).size !== bundleItems.length) {
+        await context.send("❌ Один и тот же товар указан несколько раз. Набор не создан.");
+        return null;
+    }
+
+    const existingItems = allItems.filter((item: any) => bundleItems.includes(item.id));
+    if (existingItems.length !== bundleItems.length) {
+        const foundIds = new Set(existingItems.map((item: any) => item.id));
+        const missingIds = bundleItems.filter((id: number) => !foundIds.has(id));
+        await context.send(`❌ Товары с ID ${missingIds.join(", ")} не найдены в этой ролевой.`);
+        return null;
+    }
+
+    const preview = existingItems.map((item: any) => `• ${item.id} — ${item.name}`).join("\n");
+    const confirmBundle = await Confirm_User_Success(context, `создать набор из этих товаров?\n\n${preview}`);
+    await context.send(confirmBundle.text);
+    if (!confirmBundle.status) return null;
+
+    return bundleItems;
+}
+
+async function AllianceShopItem_Create_Manual(context: any, data: any, category: any) {
+    const res = { cursor: data.cursor };
     let name_loc = null;
     let desc = '';
     let image_url = '';
@@ -773,4 +1025,6 @@ async function AllianceShopItem_Edit_Coin(context: any, data: any) {
 
     return res;
 }
+
+
 

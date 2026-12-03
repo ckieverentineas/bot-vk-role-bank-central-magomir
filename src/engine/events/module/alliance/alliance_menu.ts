@@ -196,7 +196,7 @@ export async function Alliance_Enter_Admin(context:any, page: number = 1) {
             'canManageChests', 'canManageLegacy', 'canManageMonitors',
             'canManageTopics', 'canManageYearEnd', 'canManageBackgrounds',
             'canManageAbilities', 'canManageSkills', 'canManageSalary',
-            'canManageRoles', 'canManageRolesAssign'
+            'canManageRoles', 'canManageRolesAssign', 'canManageShops'
         ]);
         
         if (isAdminUser || hasNextPage) {
@@ -240,6 +240,16 @@ export async function Alliance_Enter_Admin(context:any, page: number = 1) {
             keyboard.row();
         }
         
+        // Шаблоны товаров магазина — вынесены на страницу 2,
+        // чтобы не превышать лимит VK в 6 рядов на первой странице.
+        if (isAdminUser || await hasPermission(user, 'canManageShops')) {
+            keyboard.textButton({
+                label: `${ico_list['config'].ico} !товары настроить`,
+                payload: { command: 'alliance_shop_item_templates' },
+                color: 'secondary'
+            }).row();
+        }
+
         // Мониторы + Обсуждения
         if (isAdminUser || await hasPermission(user, 'canManageMonitors') || await hasPermission(user, 'canManageTopics')) {
             if (await hasPermission(user, 'canManageMonitors')) {
@@ -510,4 +520,6 @@ export async function Alliance_Enter_Admin(context:any, page: number = 1) {
     await Logger(`In a private chat, the alliance card is viewed by user ${get_user.idvk}`)
     await Send_Message(context.peerId, text, keyboard)
 }
+
+
 

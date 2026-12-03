@@ -51,6 +51,7 @@ import { Salary_Manager_Menu } from "./events/module/salary_manager";
 import { RoleManager_Menu } from "./events/module/role_management/role_manager";
 import { hasPermission, isAdmin, isRoot } from "./core/permissions";
 import { PlayerStatistics } from "./events/module/statistics/player_statistics";
+import { Shop_Item_Templates_Menu } from "./events/module/shop/alliance_shop_item_templates";
 const fs = require('fs');
 
 async function Get_Admin_Alliance_User(context: any): Promise<User | null> {
@@ -177,16 +178,17 @@ async function Service_Menu_Background_Delete(context: any): Promise<void> {
 async function withOperationBack<T>(context: any, operation: () => Promise<T>): Promise<T> {
     const originalQuestion = context.question;
     context.question = async (message: string, options: any = {}) => {
+        const { disableAutoBack, ...questionOptions } = options;
         const keyboardText = options.keyboard ? JSON.stringify(options.keyboard) : '';
         const hasExitButton = /Назад|Отмена|🚫|back|limited/i.test(keyboardText);
-        const keyboard = options.disableAutoBack
+        const keyboard = disableAutoBack
             ? options.keyboard
             : options.keyboard && hasExitButton
             ? options.keyboard
             : options.keyboard
                 ? options.keyboard.textButton({ label: '🔙 Назад', payload: { command: 'back' }, color: 'secondary' }).oneTime().inline()
                 : Keyboard.builder().textButton({ label: '🔙 Назад', payload: { command: 'back' }, color: 'secondary' }).oneTime().inline();
-        const answer = await originalQuestion.call(context, message, { ...options, keyboard });
+        const answer = await originalQuestion.call(context, message, { ...questionOptions, keyboard });
         if (answer.payload?.command === 'back') {
             throw new OperationCancelledError();
         }
@@ -1583,7 +1585,7 @@ export function registerUserRoutes(hearManager: HearManager<IQuestionMessageCont
                     \n👤 [➕👤] — создание нового персонажа
                     \n👤 [🔃👥] — смена персонажа
                     \n⭐ [⚙ !факультеты настроить] — настройка факультетов/фракций ролевой
-                    \n⭐ [⚙ !магазины настроить] — управление магазинами ролевой
+                    \n⭐ [⚙ !магазины настроить] — управление магазинами ролевой\n                    \n⭐ [⚙ !товары настроить] — настройка шаблонов товаров магазина
                     \n⭐ [!товармасс] — массовый перенос товаров между категориями магазина
                     \n⭐ [⚙ !валюты настроить] — создание и настройка валют
                     \n⭐ [⚙ !положения настроить] — кастомизация кнопок положений персонажей
@@ -1641,6 +1643,30 @@ export function registerUserRoutes(hearManager: HearManager<IQuestionMessageCont
         if (user.id_alliance == 0 || user.id_alliance == -1) { return }
         
         await AllianceShop_Printer(context, user.id_alliance!)
+    })
+
+    hearManager.hear(/⚙ !товары настроить/, async (context: any) => {
+        const anti_vk_defender = await Antivirus_VK(context);
+        if (anti_vk_defender) return;
+        if (await Is_Chat_Checker(context) === true) return;
+
+        const user = await Person_Get(context);
+        if (!user) {
+            await context.send('❌ Сначала выберите персонажа.');
+            return;
+        }
+
+        if (!(await hasPermission(user, 'canManageShops')) && !(await isAdmin(user))) {
+            await context.send('❌ У вас нет прав на настройку шаблонов товаров.');
+            return;
+        }
+
+        if (!user.id_alliance || user.id_alliance <= 0) {
+            await context.send('❌ Вы должны состоять в ролевой.');
+            return;
+        }
+
+        await Shop_Item_Templates_Menu(context);
     })
 
     hearManager.hear(/!товармасс/, async (context: any) => {
@@ -2138,7 +2164,7 @@ async function AssignCustomRole(context: any, targetUser: User, adminUser: User)
     });*/
     /*hearManager.hear(/фото/, async (context: any) => {
         //console.log(context)
-	    console.log(context)
+        console.log(context)
         if (context.hasAttachments('photo')) {
             // Получаем информацию о вложенной фотографии
             const attachment = context.message.attachments[0];

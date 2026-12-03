@@ -486,6 +486,7 @@ model Alliance {
   rpWorkSettings        RpWorkSettings[]
   rpWritingGoals        RpWritingGoal[]
   rpWorkTemplates       RpWorkTemplate[]
+  shopItemTemplates     AllianceShopItemTemplate[]
 }
 
 model AllianceCoin {
@@ -509,6 +510,7 @@ model AllianceCoin {
   abilities                 Ability[]
   sourceInternalConversions AllianceCoinInternalConversion[] @relation("InternalConversionSource")
   targetInternalConversions AllianceCoinInternalConversion[] @relation("InternalConversionTarget")
+  shopItemTemplates        AllianceShopItemTemplate[]
 }
 
 model AllianceCoinInternalConversion {
@@ -593,6 +595,31 @@ model AllianceShopItem {
   isBundle       Boolean @default(false)
   bundleItems    String?
   expirationDays Int?
+}
+
+
+model AllianceShopItemTemplate {
+  id               Int          @id @default(autoincrement())
+  allianceId       Int
+  alliance         Alliance     @relation(fields: [allianceId], references: [id], onDelete: Cascade)
+  name             String
+  description      String?
+  image            String?
+  price            Float        @default(0)
+  coinId           Int
+  coin             AllianceCoin @relation(fields: [coinId], references: [id], onDelete: Cascade)
+  limit            Int          @default(0)
+  limitEnabled     Boolean      @default(false)
+  inventoryEnabled Boolean      @default(true)
+  expirationDays   Int?
+  isBundle         Boolean      @default(false)
+  askImage         Boolean      @default(true)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  @@unique([allianceId, name])
+  @@index([allianceId])
+  @@index([coinId])
 }
 
 model AllianceTerminology {

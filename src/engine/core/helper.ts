@@ -92,12 +92,17 @@ export async function Worker_Checker() {
 }
 export async function Worker_Online_Setter(group_id: number) {
     try {
-		await Sleep(1000)
-        console.log(group_id)
-		await vk?.api.groups.enableOnline({ group_id: group_id }) 
-	} catch(e) {
-		await Logger(`${e}`)
-	}
+        await Sleep(1000);
+        await vk?.api.groups.enableOnline({ group_id });
+    } catch (error: any) {
+        // VK API error 8 with this exact message means the group is already online.
+        // This is an idempotent success, not an operational failure.
+        const errorMessage = String(error?.message ?? error);
+        if (Number(error?.code) === 8 && /online is already enabled/i.test(errorMessage)) {
+            return;
+        }
+        await Logger(`${error}`);
+    }
 }
 async function Up_Time() {
     const now = new Date();
@@ -711,4 +716,3 @@ export async function hasCommunityDonorAdmin(allianceId: number): Promise<boolea
 
     return false;
 }
-
