@@ -581,9 +581,9 @@ async function Storage_Engine(id: number, context: any, user_adm: User) {
     }
 
     let page = 0;
-    // Два действия на каждый предмет + навигация + создание.
-    // Три предмета дают не более 9 кнопок и не упираются в лимит клавиатуры VK.
-    const itemsPerPage = 3;
+    // Три действия на предмет + до двух кнопок пагинации и создание.
+    // Два предмета дают максимум 9 кнопок, укладываясь в лимит клавиатуры VK.
+    const itemsPerPage = 2;
     const storageWhere = {
         id_alliance: user_get.id_alliance ?? 0,
         hidden: false
@@ -623,6 +623,10 @@ async function Storage_Engine(id: number, context: any, user_adm: User) {
                 label: buttonLabel.length > 34 ? buttonLabel.slice(0, 31) + '...' : buttonLabel,
                 payload: { command: 'give_item', item_id: item.id, page: page },
                 color: 'secondary'
+            }).textButton({
+                label: '👁 Описание',
+                payload: { command: 'preview_item', item_id: item.id, page: page },
+                color: 'primary'
             }).textButton({
                 label: '⏳ Срок',
                 payload: { command: 'set_expiration', item_id: item.id, page: page },
@@ -672,6 +676,27 @@ async function Storage_Engine(id: number, context: any, user_adm: User) {
 
         if (answer.payload?.command === 'navigate') {
             page = answer.payload.page;
+            continue;
+        }
+
+        if (answer.payload?.command === 'preview_item') {
+            const item = await prisma.itemStorage.findFirst({
+                where: {
+                    id: answer.payload.item_id,
+                    id_alliance: alliance.id,
+                    hidden: false
+                }
+            });
+            if (!item) {
+                await context.send("⚠ Предмет не найден.");
+                continue;
+            }
+
+            const preview =
+                `📦 ${item.name}\n` +
+                `📜 Описание: ${item.description || 'Нет описания'}\n` +
+                `⌛ Срок годности: ${Format_Expiration_Days(item.expirationDays)}`;
+            await Send_Message(context.peerId, preview, undefined, item.image || undefined);
             continue;
         }
 

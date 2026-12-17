@@ -22,7 +22,7 @@ import { Shop_Category_Enter, Shop_Enter_Multi, Shop_Enter, Shop_Cancel, Shop_Bo
 import { Operation_Enter, Right_Enter } from "./module/tool";
 import { Topic_Rank_V2_Custom_Period, Topic_Rank_V2_Enter, Topic_Rank_V2_Search_Topic, Topic_Rank_V2_Weeks, Topic_Rank_V2_Select_Monitor, Topic_Rank_V2_Select_Facult, Topic_Rank_V2_Select_Hashtag } from "./module/topic_rank_v2";
 import { Salary_Manager_Menu } from './module/salary_manager';
-import { hasAnyPermission, hasPermission, isAdmin, isRoot } from "../core/permissions";
+import { hasAnyPermission, hasPermission, isAdmin, isFullAdmin, isRoot } from "../core/permissions";
 
 export async function Main_Menu_Init(context: any) {
     const user: User | null | undefined = await Person_Get(context)
@@ -82,8 +82,12 @@ export async function Keyboard_User_Main(context: Context) {
             keyboard_user.row();
         }
 
+        const fullAdmin = await isFullAdmin(user);
         const hasShop = await prisma.allianceShop.findFirst({
-            where: { id_alliance: alliance.id }
+            where: {
+                id_alliance: alliance.id,
+                ...(fullAdmin ? {} : { isAdminOnly: false })
+            }
         });
 
         const hasConverter = await prisma.allianceCoin.findFirst({

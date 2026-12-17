@@ -6,7 +6,7 @@ import { BalanceFacult } from "@prisma/client";
 import { button_alliance_return, InventoryType } from "../data_center/standart";
 import { getTerminology } from "../alliance/terminology_helper";
 import { Calculate_Item_Expiry, Format_Expiration_Days } from "./inventory_expiration";
-import { isAdmin } from "../../../core/permissions";
+import { isAdmin, isFullAdmin } from "../../../core/permissions";
 import { Give_Shop_Item_Free } from "./admin_shop_giveaway";
 import { Calculate_Sale_Price, Format_Sale_Price } from "./shop_pricing";
 
@@ -371,10 +371,10 @@ async function Buyer_Item_Select(context: any, data: any, category: any) {
         await context.send(`❌ Не удалось получить данные о товаре`);
         return res;
     }
-    
-    // [!] Если это набор - обрабатываем отдельно
-    if (item.isBundle && item.bundleItems) {
-        return await BuyBundle(context, item);
+
+    if (item.hidden || item.id_shop !== category?.id) {
+        await context.send(`❌ Товар не найден в выбранной категории.`);
+        return res;
     }
     
     const item_category_check = await prisma.allianceShopCategory.findFirst({ where: { id: item.id_shop } })
@@ -410,8 +410,46 @@ async function Buyer_Item_Select(context: any, data: any, category: any) {
         return res;
     }
 
+    if (user.id_alliance !== item_alliance_check.id) {
+        await context.send(`❌ Этот магазин недоступен для выбранного персонажа.`);
+        return res;
+    }
+
+    if (item_shop_check.isAdminOnly) {
+        if (!(await isFullAdmin(user))) {
+            await context.send(`❌ Этот магазин доступен только полным администраторам.`);
+            return res;
+        }
+        if (item.isBundle && item.bundleItems) {
+            await context.send(`❌ Бесплатная выдача наборов из админского магазина пока не поддерживается.`);
+            return res;
+        }
+
+        let preview = `🛍 Товар: ${item.name}\n📜 Описание: ${item.description || 'Нет описания'}\n`;
+        if (item.expirationDays) {
+            preview += `⌛ Срок годности после выдачи: ${Format_Expiration_Days(item.expirationDays)}\n`;
+        }
+        preview += `📦 Остаток: ${item.limit_tr ? item.limit : 'без ограничения'}`;
+        const previewImage = item.image?.includes('photo') ? item.image : undefined;
+        await Send_Message(context.senderId, preview, undefined, previewImage);
+        await Give_Shop_Item_Free(context, item, item_category_check, item_shop_check, item_alliance_check, user);
+        return res;
+    }
+
+    // [!] Если это набор - обрабатываем отдельно.
+    if (item.isBundle && item.bundleItems) {
+        return await BuyBundle(context, item);
+    }
+
     // Only system admins/root admins receive the free-give option. Custom shop permissions are not enough.
     if (await isAdmin(user)) {
+        const previewImage = item.image?.includes('photo') ? item.image : undefined;
+        await Send_Message(
+            context.senderId,
+            `🛍 Товар: ${item.name}\n📜 Описание: ${item.description || 'Нет описания'}`,
+            undefined,
+            previewImage
+        );
         const adminActionKeyboard = new KeyboardBuilder()
             .textButton({ label: '💳 Купить себе', payload: { command: 'admin_shop_buy_self' }, color: 'positive' })
             .textButton({ label: '🎁 Выдать бесплатно', payload: { command: 'admin_shop_give_free' }, color: 'secondary' })
@@ -811,13 +849,15 @@ async function Buyer_Item_Last(context: any, data: any, category: any, item_coun
     return res;
 }
 
-async function Buyer_Shop_Get(cursor: number, id_alliance: number) {
+async function Buyer_Shop_Get(cursor: number, id_alliance: number, fullAdmin: boolean) {
     const batchSize = 5;
     let counter = 0;
     let limiter = 0;
     let res: any[] = [];
 
-    for (const shop of await prisma.allianceShop.findMany({ where: { id_alliance: id_alliance } })) {
+    for (const shop of await prisma.allianceShop.findMany({
+        where: { id_alliance, ...(fullAdmin ? {} : { isAdminOnly: false }) }
+    })) {
         if ((cursor <= counter && batchSize + cursor >= counter) && limiter < batchSize) {
             res.push(shop);
             limiter++;
@@ -828,16 +868,18 @@ async function Buyer_Shop_Get(cursor: number, id_alliance: number) {
     return res;
 }
 
-export async function AllianceShop_Selector(context: any, id_alliance: number) {
+export async function AllianceShop_Selector(context: any, id_alliance: number, user: any) {
+    const fullAdmin = await isFullAdmin(user);
+    const shopWhere = { id_alliance, ...(fullAdmin ? {} : { isAdminOnly: false }) };
     let shop_tr = false;
     let cursor = 0;
-    const shop_counter = await prisma.allianceShop.count({ where: { id_alliance: id_alliance } });
+    const shop_counter = await prisma.allianceShop.count({ where: shopWhere });
 
     while (!shop_tr) {
         const keyboard = new KeyboardBuilder();
         let event_logger = '';
 
-        for await (const shop of await Buyer_Shop_Get(cursor, id_alliance)) {
+        for await (const shop of await Buyer_Shop_Get(cursor, id_alliance, fullAdmin)) {
             keyboard.textButton({
                 label: `🛍 ${shop.name.slice(0, 30)}`,
                 payload: { command: 'buyershop_select', cursor, id_shop: shop.id },
@@ -873,15 +915,26 @@ export async function AllianceShop_Selector(context: any, id_alliance: number) {
             'buyershop_last': Buyershop_Last,
         };
 
-        const ans = await config[bt.payload.command](context, bt.payload, shop_counter);
+        const ans = await config[bt.payload.command](context, bt.payload, shop_counter, fullAdmin, id_alliance);
         cursor = ans?.cursor ?? cursor;
         shop_tr = ans.stop ?? false;
     }
     await Keyboard_Index(context, `⌛ Приходите еще, вдруг новинки появятся, как на валдберисе?`)
 }
 
-async function Buyershop_Select(context: any, data: any) {
+async function Buyershop_Select(context: any, data: any, _shopCounter: number, fullAdmin: boolean, id_alliance: number) {
     const res = { cursor: data.cursor };
+    const shop = await prisma.allianceShop.findFirst({
+        where: {
+            id: data.id_shop,
+            id_alliance,
+            ...(fullAdmin ? {} : { isAdminOnly: false })
+        }
+    });
+    if (!shop) {
+        await context.send(`❌ Магазин не найден или у вас нет к нему доступа.`);
+        return res;
+    }
     await Buyer_Category_Printer(context, data.id_shop);
     return res;
 }

@@ -4,14 +4,17 @@ import { answerTimeLimit, timer_text } from "../../../..";
 import { Confirm_User_Success, Get_Url_Picture, Keyboard_Index, Send_Message_Question, Send_Message_Smart } from "../../../core/helper";
 import { AllianceShopCategory_Printer } from "./alliance_shop_category";
 import { button_alliance_return } from "../data_center/standart";
+import { isFullAdmin } from "../../../core/permissions";
 
-export async function AllianceShop_Get(cursor: number, id_alliance: number) {
+export async function AllianceShop_Get(cursor: number, id_alliance: number, fullAdmin: boolean) {
     const batchSize = 5;
     let counter = 0;
     let limiter = 0;
     let res: any[] = [];
 
-    for (const shop of await prisma.allianceShop.findMany({ where: { id_alliance: id_alliance } })) {
+    for (const shop of await prisma.allianceShop.findMany({
+        where: { id_alliance, ...(fullAdmin ? {} : { isAdminOnly: false }) }
+    })) {
         if ((cursor <= counter && batchSize + cursor >= counter) && limiter < batchSize) {
             res.push(shop);
             limiter++;
@@ -22,7 +25,9 @@ export async function AllianceShop_Get(cursor: number, id_alliance: number) {
     return res;
 }
 
-export async function AllianceShop_Printer(context: any, id_alliance: number) {
+export async function AllianceShop_Printer(context: any, id_alliance: number, user: any) {
+    const fullAdmin = await isFullAdmin(user);
+    const shopWhere = { id_alliance, ...(fullAdmin ? {} : { isAdminOnly: false }) };
     let shop_tr = false;
     let cursor = 0;
 
@@ -30,10 +35,10 @@ export async function AllianceShop_Printer(context: any, id_alliance: number) {
         const keyboard = new KeyboardBuilder();
         let event_logger = '';
 
-        for await (const shop of await AllianceShop_Get(cursor, id_alliance)) {
+        for await (const shop of await AllianceShop_Get(cursor, id_alliance, fullAdmin)) {
             const user_owner = await prisma.user.findFirst({ where: { id: shop.id_user_owner } })
             keyboard.textButton({
-                label: `🧾 ${shop.id}-${shop.name.slice(0, 30)}`,
+                label: `${shop.isAdminOnly ? '🔐' : '🧾'} ${shop.id}-${shop.name.slice(0, shop.isAdminOnly ? 28 : 30)}`,
                 payload: { command: 'allianceshop_select', cursor: cursor, id_shop: shop.id },
                 color: 'secondary'
             })
@@ -48,7 +53,7 @@ export async function AllianceShop_Printer(context: any, id_alliance: number) {
                 color: 'negative'
             }).row();
 
-            event_logger += `💬 ${shop.id} - ${shop.name}, владелец [${user_owner?.name}-${user_owner?.id}]\n`;
+            event_logger += `${shop.isAdminOnly ? '🔐 Только полные админы' : '💬 Для всех'}: ${shop.id} - ${shop.name}, владелец [${user_owner?.name}-${user_owner?.id}]\n`;
         }
 
         if (cursor >= 5) {
@@ -59,7 +64,7 @@ export async function AllianceShop_Printer(context: any, id_alliance: number) {
             });
         }
 
-        const shop_counter = await prisma.allianceShop.count({ where: { id_alliance: id_alliance } });
+        const shop_counter = await prisma.allianceShop.count({ where: shopWhere });
         if (5 + cursor < shop_counter) {
             keyboard.textButton({
                 label: `→`,
@@ -85,19 +90,21 @@ export async function AllianceShop_Printer(context: any, id_alliance: number) {
             'allianceshop_edit': AllianceShop_Edit
         };
 
-        const ans = await config[shop_bt.payload.command](context, shop_bt.payload, id_alliance);
+        const ans = await config[shop_bt.payload.command](context, shop_bt.payload, id_alliance, fullAdmin);
         cursor = ans?.cursor ?? cursor;
         shop_tr = ans.stop ?? false;
     }
     await Keyboard_Index(context, `⌛ Магазины уже здесь, как такое произошло?`)
 }
 
-async function AllianceShop_Edit(context: any, data: any) {
+async function AllianceShop_Edit(context: any, data: any, id_alliance: number, fullAdmin: boolean) {
     const res = { cursor: data.cursor };
     const shop_id = data.id_shop;
 
     while (true) {
-        const shop_check = await prisma.allianceShop.findFirst({ where: { id: shop_id } });
+        const shop_check = await prisma.allianceShop.findFirst({
+            where: { id: shop_id, id_alliance, ...(fullAdmin ? {} : { isAdminOnly: false }) }
+        });
         if (!shop_check) {
             await context.send(`❌ Магазин не найден.`);
             return res;
@@ -110,6 +117,7 @@ async function AllianceShop_Edit(context: any, data: any) {
         const text =
             `🛍 Редактирование магазина "${shop_check.name}"\n\n` +
             `🧾 ID: ${shop_check.id}\n` +
+            `🔐 Доступ: ${shop_check.isAdminOnly ? 'только для админов' : 'для всех'}\n` +
             `📷 Картинка: ${shop_check.image || 'нет'}\n\n` +
             `Выберите, что изменить:`;
 
@@ -176,9 +184,11 @@ async function AllianceShop_Edit_Image(context: any, data: any) {
     return res;
 }
 
-async function AllianceShop_Delete(context: any, data: any) {
+async function AllianceShop_Delete(context: any, data: any, id_alliance: number, fullAdmin: boolean) {
     const res = { cursor: data.cursor };
-    const shop_check = await prisma.allianceShop.findFirst({ where: { id: data.id_shop } });
+    const shop_check = await prisma.allianceShop.findFirst({
+        where: { id: data.id_shop, id_alliance, ...(fullAdmin ? {} : { isAdminOnly: false }) }
+    });
     const confirm: { status: boolean, text: string } = await Confirm_User_Success(context, `удалить магазин ${shop_check?.id}-${shop_check?.name}?`);
     //await context.send(confirm.text);
     if (!confirm.status) return res;
@@ -197,8 +207,15 @@ async function AllianceShop_Delete(context: any, data: any) {
     return res;
 }
 
-async function AllianceShop_Select(context: any, data: any) {
+async function AllianceShop_Select(context: any, data: any, id_alliance: number, fullAdmin: boolean) {
     const res = { cursor: data.cursor };
+    const shop = await prisma.allianceShop.findFirst({
+        where: { id: data.id_shop, id_alliance, ...(fullAdmin ? {} : { isAdminOnly: false }) }
+    });
+    if (!shop) {
+        await context.send(`❌ Магазин не найден или у вас нет к нему доступа.`);
+        return res;
+    }
     await AllianceShopCategory_Printer(context, data.id_shop);
     return res;
 }
@@ -234,16 +251,53 @@ async function AllianceShop_Create(context: any, data: any, id_alliance: number)
     const imageUrl = await context.question(`📷 Вставьте только ссылку на изображение (или "нет"):`, timer_text);
     if (imageUrl.isTimeout) return res;
     image_url = imageUrl.text.toLowerCase() === 'нет' ? '' : Get_Url_Picture(imageUrl.text) ?? '';
+
+    const account = await prisma.account.findFirst({ where: { idvk: context.senderId } });
+    const creator = account
+        ? await prisma.user.findFirst({ where: { id: account.select_user } })
+        : null;
+    const canCreateAdminShop = await isFullAdmin(creator);
+    const visibilityKeyboard = new KeyboardBuilder()
+        .textButton({ label: 'Для всех', payload: { command: 'shop_public' }, color: 'positive' });
+    if (canCreateAdminShop) {
+        visibilityKeyboard
+            .textButton({ label: 'Только для админов', payload: { command: 'shop_admin_only' }, color: 'secondary' });
+    }
+    const visibility = await context.question(
+        `Кто сможет видеть магазин «${name_loc}»?`,
+        { keyboard: visibilityKeyboard.inline().oneTime(), answerTimeLimit }
+    );
+    if (visibility.isTimeout) {
+        await context.send(`⏰ Время выбора истекло.`);
+        return res;
+    }
+    const isAdminOnly = visibility.payload?.command === 'shop_admin_only';
+    if (isAdminOnly && !canCreateAdminShop) {
+        await context.send(`❌ Создавать магазины для админов могут только администраторы.`);
+        return res;
+    }
+    if (!isAdminOnly && visibility.payload?.command !== 'shop_public') {
+        await context.send(`❌ Создание магазина отменено.`);
+        return res;
+    }
+
     const allianceId = id_alliance;
     const shop_cr = await prisma.allianceShop.create({
         data: {
             name: name_loc,
             id_alliance: allianceId,
-            image: image_url
+            image: image_url,
+            isAdminOnly
         }
     });
 
-    if (shop_cr) { await Send_Message_Smart(context, `"Конфигурация магазинов" -->  открыт новый магазин: ${shop_cr.id}-${shop_cr.name}`, 'admin_solo') }
+    if (shop_cr) {
+        await Send_Message_Smart(
+            context,
+            `"Конфигурация магазинов" --> открыт новый магазин: ${shop_cr.id}-${shop_cr.name}; доступ: ${shop_cr.isAdminOnly ? 'только полным админам' : 'для всех'}`,
+            'admin_solo'
+        );
+    }
 
     return res;
 }

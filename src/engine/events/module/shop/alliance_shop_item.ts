@@ -1,5 +1,6 @@
 import { KeyboardBuilder } from "vk-io";
 import prisma from "../prisma_client";
+import { Remove_Alliance_Shop_Item } from "./alliance_shop_item_deletion";
 import { answerTimeLimit, timer_text } from "../../../..";
 import { Confirm_User_Success, Get_Url_Picture, Input_Number, Select_Alliance_Coin, Send_Message_Question, Send_Message_Smart } from "../../../core/helper";
 import { AllianceCoin } from "@prisma/client";
@@ -546,19 +547,37 @@ async function AllianceShopItem_Delete(context: any, data: any, category: any) {
     const item = await prisma.allianceShopItem.findFirst({ where: { id: data.id_item } });
     if (!item) return res;
 
-    const confirm = await Confirm_User_Success(context, `удалить товар "${item.name}"?`);
-    await context.send(confirm.text);
-    if (!confirm.status) return res;
-    const confirm2 = await Confirm_User_Success(context, `удалить товар "${item.name}", все купленные товары также исчезнут из инвентаря игроков?`);
-    await context.send(confirm2.text);
-    if (!confirm2.status) return res;
-    const confirm3 = await Confirm_User_Success(context, `удалить товар "${item.name}", вы можете скрыть товар для покупки, вы уверены?`);
-    await context.send(confirm3.text);
-    if (!confirm3.status) return res;
+    const action = await context.question(
+        `Как убрать товар «${item.name}»?`,
+        {
+            keyboard: new KeyboardBuilder()
+                .textButton({ label: 'Только из магазина', payload: { command: 'item_hide_keep_inventory' }, color: 'secondary' }).row()
+                .textButton({ label: 'Из магазина и инвентарей', payload: { command: 'item_delete_everywhere' }, color: 'negative' }).row()
+                .textButton({ label: 'Отмена', payload: { command: 'item_delete_cancel' }, color: 'primary' })
+                .inline().oneTime(),
+            answerTimeLimit
+        }
+    );
+    if (action.isTimeout || action.payload?.command === 'item_delete_cancel') return res;
+    if (!['item_hide_keep_inventory', 'item_delete_everywhere'].includes(action.payload?.command)) return res;
 
-    const item_del = await prisma.allianceShopItem.delete({ where: { id: item.id } });
-    await Send_Message_Smart(context, `"Конфигурация товаров магазина" -->  удален товар из магазина и у всех игроков из инвентаря: ${item_del.id}-${item_del.name}`, 'admin_solo')
-    await context.send(`✅ Товар удалён из магазина`);
+    const removeCopies = action.payload.command === 'item_delete_everywhere';
+    const confirm = await Confirm_User_Success(
+        context,
+        removeCopies
+            ? `удалить товар «${item.name}» из магазина и убрать все его копии из инвентарей игроков?`
+            : `убрать товар «${item.name}» из магазина, сохранив его копии в инвентарях игроков?`
+    );
+    if (!confirm.status) return res;
+
+    const result = await Remove_Alliance_Shop_Item(item.id, removeCopies);
+    if (removeCopies) {
+        await Send_Message_Smart(context, `"Конфигурация товаров магазина" --> удалён товар ${result.item.id}-${result.item.name}; удалено копий из инвентарей: ${result.removedCopyCount}`, 'admin_solo');
+        await context.send(`✅ Товар и его копии удалены. Удалено из инвентарей: ${result.removedCopyCount}.`);
+    } else {
+        await Send_Message_Smart(context, `"Конфигурация товаров магазина" --> скрыт товар ${result.item.id}-${result.item.name}; копии в инвентарях сохранены: ${result.retainedCopyCount}`, 'admin_solo');
+        await context.send(`✅ Товар убран из магазина, копии в инвентарях сохранены: ${result.retainedCopyCount}.`);
+    }
 
     return res;
 }

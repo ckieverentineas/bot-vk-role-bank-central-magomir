@@ -1642,7 +1642,7 @@ export function registerUserRoutes(hearManager: HearManager<IQuestionMessageCont
         
         if (user.id_alliance == 0 || user.id_alliance == -1) { return }
         
-        await AllianceShop_Printer(context, user.id_alliance!)
+        await AllianceShop_Printer(context, user.id_alliance!, user)
     })
 
     hearManager.hear(/⚙ !товары настроить/, async (context: any) => {
@@ -1775,7 +1775,7 @@ export function registerUserRoutes(hearManager: HearManager<IQuestionMessageCont
         const user_check = await prisma.user.findFirst({ where: { id: account.select_user } })
         if (!user_check) { return }
         if (user_check.id_alliance == 0 || user_check.id_alliance == -1) { return }
-        await AllianceShop_Selector(context, user_check.id_alliance!)
+        await AllianceShop_Selector(context, user_check.id_alliance!, user_check)
     })
 
     hearManager.hear(/👜 Инвентарь/, async (context: any) => {

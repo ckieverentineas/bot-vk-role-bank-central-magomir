@@ -92,7 +92,7 @@ model Monitor {
   topicRewardMinLines      Int?    @default(1)
   topicExtraRewardEnabled  Boolean @default(false)
   topicExtraLinesRewards   String?
-  topicExtraUniformReward Float?
+  topicExtraUniformReward  Float?
   topicExtraRewardMinLines Int?    @default(1)
 
   cost_like    Int     @default(2)
@@ -153,11 +153,11 @@ model TopicMonitor {
 }
 
 model MonitorTopicGroup {
-  id        Int           @id @default(autoincrement())
+  id        Int            @id @default(autoincrement())
   monitorId Int
-  monitor   Monitor       @relation(fields: [monitorId], references: [id], onDelete: Cascade)
+  monitor   Monitor        @relation(fields: [monitorId], references: [id], onDelete: Cascade)
   name      String
-  createdAt DateTime      @default(now())
+  createdAt DateTime       @default(now())
   topics    TopicMonitor[]
 
   @@unique([monitorId, name])
@@ -510,7 +510,7 @@ model AllianceCoin {
   abilities                 Ability[]
   sourceInternalConversions AllianceCoinInternalConversion[] @relation("InternalConversionSource")
   targetInternalConversions AllianceCoinInternalConversion[] @relation("InternalConversionTarget")
-  shopItemTemplates        AllianceShopItemTemplate[]
+  shopItemTemplates         AllianceShopItemTemplate[]
 }
 
 model AllianceCoinInternalConversion {
@@ -559,6 +559,7 @@ model AllianceShop {
   id            Int                    @id @default(autoincrement())
   name          String
   image         String?
+  isAdminOnly   Boolean                @default(false)
   id_alliance   Int
   id_user_owner Int                    @default(0)
   Alliance      Alliance               @relation(fields: [id_alliance], references: [id], onDelete: Cascade)
@@ -596,7 +597,6 @@ model AllianceShopItem {
   bundleItems    String?
   expirationDays Int?
 }
-
 
 model AllianceShopItemTemplate {
   id               Int          @id @default(autoincrement())

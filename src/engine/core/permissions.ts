@@ -9,6 +9,20 @@ export const ACCESS_LEVELS = {
 
 export type Permission = keyof Omit<CustomRole, 'id' | 'name' | 'allianceId' | 'alliance' | 'createdAt' | 'updatedAt' | 'users'>;
 
+const ALL_PERMISSIONS: Permission[] = [
+    'canMassOperations', 'canMassKick',
+    'canManageRoles', 'canManageRolesAssign',
+    'canManageShops', 'canManageAbilities', 'canManageSkills',
+    'canManageChests', 'canManageLegacy', 'canManageBackgrounds',
+    'canManageFacults', 'canManageClassSettings', 'canManageYearEnd',
+    'canManageSalary', 'canManageFinance', 'canManageConverter',
+    'canManageScoopins', 'canManageMonitors', 'canManageTopics',
+    'canViewAllUsers', 'canViewInventoryAll',
+    'canEditAllUsers', 'canEditInventoryAll', 'canGiveItemsAll', 'canEditCoins',
+    'canUpgradeOthers', 'canAssignAbility', 'canAssignSkill',
+    'canAssignShopOwner'
+];
+
 export async function getAccessLevel(user: User | null): Promise<number> {
     if (!user) return ACCESS_LEVELS.USER;
     
@@ -78,22 +92,8 @@ export async function hasAnyPermission(
 
 export async function getUserPermissions(user: User): Promise<Record<Permission, boolean>> {
     const result: Record<Permission, boolean> = {} as any;
-    
-    const allPermissions: Permission[] = [
-        'canMassOperations', 'canMassKick',
-        'canManageRoles', 'canManageRolesAssign',
-        'canManageShops', 'canManageAbilities', 'canManageSkills',
-        'canManageChests', 'canManageLegacy', 'canManageBackgrounds',
-        'canManageFacults', 'canManageClassSettings', 'canManageYearEnd',
-        'canManageSalary', 'canManageFinance', 'canManageConverter',
-        'canManageScoopins', 'canManageMonitors', 'canManageTopics',
-        'canViewAllUsers', 'canViewInventoryAll',
-        'canEditAllUsers', 'canEditInventoryAll', 'canGiveItemsAll', 'canEditCoins',
-        'canUpgradeOthers', 'canAssignAbility', 'canAssignSkill',
-        'canAssignShopOwner'
-    ];
-    
-    for (const permission of allPermissions) {
+
+    for (const permission of ALL_PERMISSIONS) {
         result[permission] = await hasPermission(user, permission);
     }
     
@@ -104,6 +104,16 @@ export async function isAdmin(user: User | null): Promise<boolean> {
     if (!user) return false;
     const level = await getAccessLevel(user);
     return level >= ACCESS_LEVELS.ADMIN;
+}
+
+export async function isFullAdmin(user: User | null): Promise<boolean> {
+    if (!user) return false;
+    const accessLevel = await getAccessLevel(user);
+    if (accessLevel === ACCESS_LEVELS.ROOT) return true;
+    if (accessLevel !== ACCESS_LEVELS.ADMIN) return false;
+
+    const customRole = await getUserCustomRole(user);
+    return !customRole || ALL_PERMISSIONS.every(permission => customRole[permission] === true);
 }
 
 export async function isRoot(user: User | null): Promise<boolean> {
