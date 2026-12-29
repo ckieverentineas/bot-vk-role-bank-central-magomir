@@ -328,7 +328,7 @@ async function Mass_Present_Multiple(context: any, data: any, user: User, user_a
 
 // В alliance_inventory_shop_alliance.ts, после импортов:
 async function findRecipientChest(recipientId: number, itemChestId: number, allianceId: number): Promise<number> {
-    if (allianceId === 0 || allianceId === -1) {
+    if (allianceId <= 0) {
         return 0;
     }
     
@@ -367,6 +367,23 @@ async function findRecipientChest(recipientId: number, itemChestId: number, alli
     });
     
     return newMainChest.id;
+}
+
+async function syncInventoryChestLink(inventoryId: number, chestLink: any, recipientChestId: number): Promise<void> {
+    if (recipientChestId > 0) {
+        if (chestLink) {
+            await prisma.chestItemLink.update({
+                where: { id: chestLink.id },
+                data: { id_chest: recipientChestId }
+            });
+        } else {
+            await prisma.chestItemLink.create({
+                data: { id_chest: recipientChestId, id_inventory: inventoryId }
+            });
+        }
+    } else if (chestLink) {
+        await prisma.chestItemLink.delete({ where: { id: chestLink.id } });
+    }
 }
 
 // Исправленная функция выбора предмета для массового дарения нескольким персонажам
@@ -656,34 +673,15 @@ async function Inventory_Group_Present(context: any, data: any, user: User, user
             if (updated_item) {
                 success_count++;
                 
-                // ===== НОВЫЙ КОД: ОБНОВЛЕНИЕ СУНДУКА У ПОЛУЧАТЕЛЯ =====
-                // Находим исходную связь с сундуком
                 const chestLink = await prisma.chestItemLink.findFirst({
                     where: { id_inventory: inventory_id }
                 });
-                
-                // Находим подходящий сундук у получателя
                 const recipientChestId = await findRecipientChest(
                     person_goten_check.id,
                     chestLink?.id_chest || 0,
                     person_goten_check.id_alliance || 0
                 );
-                
-                // Обновляем связь
-                if (chestLink) {
-                    await prisma.chestItemLink.update({
-                        where: { id: chestLink.id },
-                        data: { id_chest: recipientChestId }
-                    });
-                } else {
-                    await prisma.chestItemLink.create({
-                        data: {
-                            id_chest: recipientChestId,
-                            id_inventory: inventory_id
-                        }
-                    });
-                }
-                // ===== КОНЕЦ НОВОГО КОДА =====
+                await syncInventoryChestLink(inventory_id, chestLink, recipientChestId);
             } else {
                 failed_count++;
             }
@@ -1107,35 +1105,15 @@ async function Inventory_Present(context: any, data: any, user: User, user_adm?:
         return res; 
     }
     
-    // ===== НОВЫЙ КОД: ОБНОВЛЕНИЕ СУНДУКА У ПОЛУЧАТЕЛЯ =====
-    // Находим исходную связь с сундуком
     const chestLink = await prisma.chestItemLink.findFirst({
         where: { id_inventory: inv.id }
     });
-    
-    // Находим подходящий сундук у получателя
     const recipientChestId = await findRecipientChest(
         person_goten_check.id,
         chestLink?.id_chest || 0,
         person_goten_check.id_alliance || 0
     );
-    
-    // Обновляем связь для получателя
-    if (chestLink) {
-        await prisma.chestItemLink.update({
-            where: { id: chestLink.id },
-            data: { id_chest: recipientChestId }
-        });
-    } else {
-        // Создаем новую связь, если ее не было
-        await prisma.chestItemLink.create({
-            data: {
-                id_chest: recipientChestId,
-                id_inventory: inv.id
-            }
-        });
-    }
-    // ===== КОНЕЦ НОВОГО КОДА =====
+    await syncInventoryChestLink(inv.id, chestLink, recipientChestId);
     
     const notif = `"<🎁>" --> передача товара "${itemName}" от игрока @id${user.idvk}(${user.name}) (UID: ${user.id}) игроку @id${person_goten_check.idvk}(${person_goten_check.name}) (UID: ${person_goten_check.id})${comment ? `\n💬 Комментарий: "${comment}"` : ''}${user_adm ? `\n🗿 Инициатор: @id${user_adm.idvk}(${user_adm.name}) (UID: ${user_adm.id})` : ''}`;
     
@@ -1860,6 +1838,15 @@ async function Inventory_Mass_Present(context: any, data: any, user: User, user_
                 
                 const itemName = itemInfo?.name || operation.item_name || 'Неизвестный предмет';
 
+                const chestLink = await prisma.chestItemLink.findFirst({
+                    where: { id_inventory: inv.id }
+                });
+                const recipientChestId = await findRecipientChest(
+                    recipient.id,
+                    chestLink?.id_chest || 0,
+                    recipient.id_alliance || 0
+                );
+
                 // ОБНОВЛЯЕМ С УЧЕТОМ КОММЕНТАРИЯ
                 const updated_item = await prisma.inventory.update({
                     where: { id: inv.id },
@@ -1870,6 +1857,7 @@ async function Inventory_Mass_Present(context: any, data: any, user: User, user_
                 });
 
                 if (updated_item) {
+                    await syncInventoryChestLink(inv.id, chestLink, recipientChestId);
                     success_count++;
                     
                     // ДОБАВЛЯЕМ ПРЕДМЕТ В УВЕДОМЛЕНИЕ ДЛЯ ПОЛУЧАТЕЛЯ

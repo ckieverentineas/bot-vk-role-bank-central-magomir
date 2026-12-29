@@ -1791,19 +1791,7 @@ async function handleChestMassByIdsMulti(context: any, data: any, user: User, us
                     recipientResults[operation.recipientId].items.push(itemName);
                     
                     // Обновляем связь с сундуком
-                    if (chestLink) {
-                        await prisma.chestItemLink.update({
-                            where: { id: chestLink.id },
-                            data: { id_chest: recipientChestId }
-                        });
-                    } else {
-                        await prisma.chestItemLink.create({
-                            data: {
-                                id_chest: recipientChestId,
-                                id_inventory: inv.id
-                            }
-                        });
-                    }
+                    await syncInventoryChestLink(inv.id, chestLink, recipientChestId);
                 } else {
                     failedCount++;
                 }
@@ -2331,19 +2319,7 @@ async function handleChestMassSelectItemMulti(context: any, data: any, user: Use
                     recipientResults[operation.recipient_id].count++;
                     
                     // Обновляем связь с сундуком
-                    if (chestLink) {
-                        await prisma.chestItemLink.update({
-                            where: { id: chestLink.id },
-                            data: { id_chest: recipientChestId }
-                        });
-                    } else {
-                        await prisma.chestItemLink.create({
-                            data: {
-                                id_chest: recipientChestId,
-                                id_inventory: inventoryId
-                            }
-                        });
-                    }
+                    await syncInventoryChestLink(inventoryId, chestLink, recipientChestId);
                 } else {
                     failedCount++;
                 }
@@ -2603,19 +2579,7 @@ async function handleChestMassByIds(context: any, data: any, user: User, user_ad
                 giftedItems.push(`${itemName} (ID: ${itemId})`);
                 
                 // Обновляем связь с сундуком
-                if (chestLink) {
-                    await prisma.chestItemLink.update({
-                        where: { id: chestLink.id },
-                        data: { id_chest: recipientChestId }
-                    });
-                } else {
-                    await prisma.chestItemLink.create({
-                        data: {
-                            id_chest: recipientChestId,
-                            id_inventory: inv.id
-                        }
-                    });
-                }
+                await syncInventoryChestLink(inv.id, chestLink, recipientChestId);
             } else {
                 failedCount++;
             }
@@ -3085,19 +3049,7 @@ async function handleChestMassSelectItemSingle(context: any, data: any, user: Us
                 successCount++;
                 
                 // Обновляем связь с сундуком
-                if (chestLink) {
-                    await prisma.chestItemLink.update({
-                        where: { id: chestLink.id },
-                        data: { id_chest: recipientChestId }
-                    });
-                } else {
-                    await prisma.chestItemLink.create({
-                        data: {
-                            id_chest: recipientChestId,
-                            id_inventory: inventoryId
-                        }
-                    });
-                }
+                await syncInventoryChestLink(inventoryId, chestLink, recipientChestId);
             } else {
                 failedCount++;
             }
@@ -3296,19 +3248,7 @@ async function handleChestMassSelectItem(context: any, data: any, user: User, us
                 successCount++;
                 
                 // Обновляем связь с сундуком
-                if (chestLink) {
-                    await prisma.chestItemLink.update({
-                        where: { id: chestLink.id },
-                        data: { id_chest: recipientChestId }
-                    });
-                } else {
-                    await prisma.chestItemLink.create({
-                        data: {
-                            id_chest: recipientChestId,
-                            id_inventory: inventoryId
-                        }
-                    });
-                }
+                await syncInventoryChestLink(inventoryId, chestLink, recipientChestId);
             } else {
                 failedCount++;
             }
@@ -3921,6 +3861,12 @@ async function findRecipientChest(recipientId: number, itemChestId: number, send
         where: { id: recipientId },
         select: { id_alliance: true, name: true }
     });
+
+    // Персонажи без альянса используют старый инвентарь и не имеют сундука.
+    // Нулевой ID нельзя использовать для ChestItemLink.
+    if (!recipient?.id_alliance || recipient.id_alliance <= 0) {
+        return 0;
+    }
     
     //console.log(`DEBUG: Recipient ${recipient?.name} has alliance: ${recipient?.id_alliance}`);
     
@@ -4024,6 +3970,26 @@ async function findRecipientChest(recipientId: number, itemChestId: number, send
     
     //console.log(`DEBUG: Created new "Основное" with ID: ${newMainChest.id}`);
     return newMainChest.id;
+}
+
+async function syncInventoryChestLink(inventoryId: number, chestLink: any, recipientChestId: number): Promise<void> {
+    if (recipientChestId > 0) {
+        if (chestLink) {
+            await prisma.chestItemLink.update({
+                where: { id: chestLink.id },
+                data: { id_chest: recipientChestId }
+            });
+        } else {
+            await prisma.chestItemLink.create({
+                data: {
+                    id_chest: recipientChestId,
+                    id_inventory: inventoryId
+                }
+            });
+        }
+    } else if (chestLink) {
+        await prisma.chestItemLink.delete({ where: { id: chestLink.id } });
+    }
 }
 
 // Обработчики команд
@@ -4271,20 +4237,7 @@ async function handleItemPresent(context: any, data: any, user: User, user_adm?:
     }
     
     // Обновляем связь с сундуком
-    if (chestLink) {
-        await prisma.chestItemLink.update({
-            where: { id: chestLink.id },
-            data: { id_chest: recipientChestId }
-        });
-    } else {
-        // Создаем новую связь, если ее не было
-        await prisma.chestItemLink.create({
-            data: {
-                id_chest: recipientChestId,
-                id_inventory: inv.id
-            }
-        });
-    }
+    await syncInventoryChestLink(inv.id, chestLink, recipientChestId);
     
     // Отправляем уведомления
     const receiver_message = `🎁 Вам подарен предмет от @id${user.idvk}(${user.name}) (UID: ${user.id})!\n\n` +
@@ -4414,6 +4367,11 @@ async function handleGroupItemPresent(context: any, data: any, user: User, user_
         `подарить ${group.count} предметов "${group.name}" игроку ${recipient.name} ${finalOwnerText}?${comment ? `\n💬 Комментарий: "${comment}"` : ''}`
     );
 
+    if (!final_confirm.status) {
+        await context.send(`❌ Дарение группы предметов отменено.`);
+        return res;
+    }
+
     // Выполняем дарение всех предметов группы
     let success_count = 0;
     let failed_count = 0;
@@ -4450,19 +4408,7 @@ async function handleGroupItemPresent(context: any, data: any, user: User, user_
                 success_count++;
                 
                 // Обновляем связь
-                if (chestLink) {
-                    await prisma.chestItemLink.update({
-                        where: { id: chestLink.id },
-                        data: { id_chest: recipientChestId }
-                    });
-                } else {
-                    await prisma.chestItemLink.create({
-                        data: {
-                            id_chest: recipientChestId,
-                            id_inventory: inventory_id
-                        }
-                    });
-                }
+                await syncInventoryChestLink(inventory_id, chestLink, recipientChestId);
             } else {
                 failed_count++;
             }
